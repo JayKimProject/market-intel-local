@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OpenClaw Market Dashboard</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-annotation@3.0.1/dist/chartjs-plugin-annotation.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: #0f172a; color: #e2e8f0; font-family: 'Inter', system-ui, sans-serif; min-height: 100vh; }
+    header { display: flex; align-items: center; gap: 1rem; padding: 1rem 1.5rem; background: #1e293b; border-bottom: 1px solid #334155; }
+    header h1 { font-size: 1.2rem; font-weight: 700; color: #a78bfa; letter-spacing: 0.05em; }
+    header span { font-size: 0.75rem; color: #64748b; }
+    #controls { padding: 1rem 1.5rem; display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: center; }
+    #symbol-select { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; border-radius: 6px; padding: 0.4rem 0.75rem; font-size: 0.9rem; }
+    .btn { background: #6366f1; color: white; border: none; border-radius: 6px; padding: 0.4rem 1rem; font-size: 0.85rem; cursor: pointer; transition: background 0.2s; }
+    .btn:hover { background: #4f46e5; }
+    .btn.secondary { background: #334155; }
+    .btn.secondary:hover { background: #475569; }
+    #summary-bar { display: flex; gap: 1rem; padding: 0 1.5rem 1rem; flex-wrap: wrap; }
+    .stat-card { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 0.75rem 1.25rem; min-width: 140px; }
+    .stat-card .label { font-size: 0.7rem; color: #64748b; text-transform: uppercase; letter-spacing: 0.05em; }
+    .stat-card .value { font-size: 1.3rem; font-weight: 700; margin-top: 2px; }
+    .stat-card .value.green { color: #10b981; }
+    .stat-card .value.red { color: #ef4444; }
+    .stat-card .value.yellow { color: #f59e0b; }
+    #charts { display: grid; grid-template-columns: 1fr; gap: 1rem; padding: 0 1.5rem 1.5rem; }
+    .chart-card { background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 1rem; }
+    .chart-card h3 { font-size: 0.8rem; color: #94a3b8; margin-bottom: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; }
+    canvas { width: 100% !important; }
+    #news-panel { padding: 0 1.5rem 1.5rem; }
+    .news-card { background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 1rem 1.25rem; }
+    .news-card h3 { font-size: 0.8rem; color: #94a3b8; margin-bottom: 0.75rem; text-transform: uppercase; }
+    .news-card pre { white-space: pre-wrap; font-size: 0.875rem; line-height: 1.6; color: #cbd5e1; font-family: inherit; }
+    #status { padding: 0 1.5rem; font-size: 0.75rem; color: #64748b; margin-bottom: 0.5rem; }
+    .signal-badge { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 0.75rem; font-weight: 700; }
+    .signal-BUY { background: #064e3b; color: #10b981; }
+    .signal-SELL { background: #450a0a; color: #ef4444; }
+    .signal-HOLD { background: #422006; color: #f59e0b; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>⚡ OpenClaw Market Intelligence</h1>
+    <span id="last-updated">—</span>
+  </header>
+
+  <div id="controls">
+    <select id="symbol-select"><option value="">— select symbol —</option></select>
+    <button class="btn" onclick="loadSymbol()">Load</button>
+    <button class="btn secondary" onclick="refresh()">↻ Refresh</button>
+    <span id="status"></span>
+  </div>
+
+  <div id="summary-bar">
+    <div class="stat-card"><div class="label">Price</div><div class="value" id="s-price">—</div></div>
+    <div class="stat-card"><div class="label">Signal</div><div class="value" id="s-signal">—</div></div>
+    <div class="stat-card"><div class="label">Confidence</div><div class="value" id="s-conf">—</div></div>
+    <div class="stat-card"><div class="label">Sentiment</div><div class="value" id="s-sent">—</div></div>
+  </div>
+
+  <div id="charts">
+    <div class="chart-card"><h3>Price &amp; Moving Averages</h3><canvas id="chart-price" height="300"></canvas></div>
+    <div class="chart-card"><h3>RSI (14)</h3><canvas id="chart-rsi" height="120"></canvas></div>
+    <div class="chart-card"><h3>MACD</h3><canvas id="chart-macd" height="120"></canvas></div>
+    <div class="chart-card"><h3>Volume</h3><canvas id="chart-volume" height="100"></canvas></div>
+  </div>
+
+  <div id="news-panel">
+    <div class="news-card">
+      <h3>News Summary</h3>
+      <pre id="news-text">No data loaded. Select a symbol above.</pre>
+    </div>
+  </div>
+
+  <script>
+    let charts = {};
+
+    function destroyChart(id) {
+      if (charts[id]) { charts[id].destroy(); delete charts[id]; }
+    }
+
+    async function fetchSymbols() {
+      const res = await fetch('/api/symbols');
+      const { symbols } = await res.json();
+      const sel = document.getElementById('symbol-select');
+      sel.innerHTML = '<option value="">— select symbol —</option>';
+      symbols.forEach(s => sel.innerHTML += `<option value="${s}">${s}</option>`);
+    }
+
+    async function loadSymbol() {
+      const sym = document.getElementById('symbol-select').value;
+      if (!sym) return;
+      document.getElementById('status').textContent = `Loading ${sym}…`;
+      try {
+        const res = await fetch(`/api/data/${sym}`);
+        if (!res.ok) throw new Error(await res.text());
+        const d = await res.json();
+        renderDashboard(d);
+        document.getElementById('status').textContent = '';
+        document.getElementById('last-updated').textContent = `Updated: ${d.updated_at?.slice(0, 19).replace('T', ' ')} UTC`;
+      } catch (e) {
+        document.getElementById('status').textContent = `Error: ${e.message}`;
+      }
+    }
+
+    function signalColor(sig) {
+      return sig === 'BUY' ? 'green' : sig === 'SELL' ? 'red' : 'yellow';
+    }
+
+    function renderDashboard(d) {
+      // Summary bar
+      const price = d.current_price;
+      document.getElementById('s-price').textContent = price ? `$${price.toFixed(2)}` : '—';
+      const sigEl = document.getElementById('s-signal');
+      sigEl.textContent = d.signal || 'HOLD';
+      sigEl.className = `value ${signalColor(d.signal)}`;
+      document.getElementById('s-conf').textContent = d.confidence ? `${(d.confidence * 100).toFixed(0)}%` : '—';
+      const sentEl = document.getElementById('s-sent');
+      const sent = d.sentiment ?? 0;
+      sentEl.textContent = sent >= 0 ? `+${sent.toFixed(2)}` : sent.toFixed(2);
+      sentEl.className = `value ${sent > 0.1 ? 'green' : sent < -0.1 ? 'red' : 'yellow'}`;
+
+      const labels = d.labels || [];
+      const priceDs = d.datasets?.price || {};
+      const indDs = d.datasets?.indicators || [];
+      const volDs = d.datasets?.volume || {};
+
+      // Build annotations from d.annotations
+      const annotations = {};
+      (d.annotations || []).forEach((a, i) => {
+        annotations[`ann${i}`] = {
+          type: 'line', xMin: a.date, xMax: a.date,
+          borderColor: a.color || '#f59e0b', borderWidth: 1, borderDash: [4, 4],
+          label: { content: a.label, display: true, position: 'start', font: { size: 10 }, color: a.color || '#f59e0b' }
+        };
+      });
+
+      // Price chart
+      destroyChart('price');
+      charts['price'] = new Chart(document.getElementById('chart-price'), {
+        type: 'line',
+        data: { labels, datasets: [priceDs, ...indDs] },
+        options: {
+          responsive: true, animation: false,
+          plugins: { legend: { labels: { color: '#94a3b8', font: { size: 10 } } }, annotation: { annotations } },
+          scales: {
+            x: { ticks: { color: '#475569', maxTicksLimit: 8 }, grid: { color: '#1e293b' } },
+            y: { ticks: { color: '#94a3b8' }, grid: { color: '#334155' }, position: 'right' },
+            y2: { display: false },
+          },
+        },
+      });
+
+      // RSI chart
+      const rsiData = d.datasets?.indicators?.find?.(ds => ds.label === 'RSI')?.data
+                   || (d.datasets?.price?.data && []);  // fallback empty
+      destroyChart('rsi');
+      charts['rsi'] = new Chart(document.getElementById('chart-rsi'), {
+        type: 'line',
+        data: { labels, datasets: [{
+          label: 'RSI', data: rsiData || [], borderColor: '#a78bfa',
+          borderWidth: 1.5, pointRadius: 0, tension: 0.3,
+        }]},
+        options: {
+          responsive: true, animation: false,
+          plugins: { legend: { display: false }, annotation: {
+            annotations: {
+              ob: { type: 'line', yMin: 70, yMax: 70, borderColor: '#ef4444', borderDash: [4,4], borderWidth: 1 },
+              os: { type: 'line', yMin: 30, yMax: 30, borderColor: '#10b981', borderDash: [4,4], borderWidth: 1 },
+            }
+          }},
+          scales: {
+            x: { ticks: { color: '#475569', maxTicksLimit: 8 }, grid: { color: '#1e293b' } },
+            y: { min: 0, max: 100, ticks: { color: '#94a3b8' }, grid: { color: '#334155' } },
+          },
+        },
+      });
+
+      // MACD chart (histogram)
+      const macdHist = d.datasets?.indicators?.find?.(ds => ds.label === 'HISTOGRAM')?.data || [];
+      destroyChart('macd');
+      charts['macd'] = new Chart(document.getElementById('chart-macd'), {
+        type: 'bar',
+        data: { labels, datasets: [{
+          label: 'MACD Histogram', data: macdHist,
+          backgroundColor: macdHist.map(v => (v || 0) >= 0 ? 'rgba(16,185,129,0.5)' : 'rgba(239,68,68,0.5)'),
+          borderWidth: 0,
+        }]},
+        options: {
+          responsive: true, animation: false,
+          plugins: { legend: { display: false } },
+          scales: {
+            x: { ticks: { color: '#475569', maxTicksLimit: 8 }, grid: { color: '#1e293b' } },
+            y: { ticks: { color: '#94a3b8' }, grid: { color: '#334155' } },
+          },
+        },
+      });
+
+      // Volume chart
+      destroyChart('vol');
+      charts['vol'] = new Chart(document.getElementById('chart-volume'), {
+        type: 'bar',
+        data: { labels, datasets: [volDs] },
+        options: {
+          responsive: true, animation: false,
+          plugins: { legend: { display: false } },
+          scales: {
+            x: { ticks: { color: '#475569', maxTicksLimit: 8 }, grid: { color: '#1e293b' } },
+            y: { ticks: { color: '#94a3b8' }, grid: { color: '#334155' } },
+          },
+        },
+      });
+
+      // News
+      document.getElementById('news-text').textContent =
+        (d.news_summary || '').replace(/^- /gm, '• ') || 'No news summary available.';
+    }
+
+    async function refresh() {
+      await fetchSymbols();
+      const sym = document.getElementById('symbol-select').value;
+      if (sym) loadSymbol();
+    }
+
+    // Auto-refresh every 60 seconds
+    fetchSymbols();
+    setInterval(refresh, 60_000);
+  </script>
+</body>
+</html>
